@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard Kasus</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+:root{
+  --bg:#f4f6f9;
+  --radius:14px;
+  --shadow:0 10px 25px rgba(0,0,0,.08);
+  --blue:#2563eb;
+  --green:#16a34a;
+  --red:#ef4444;
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:Inter,Arial,sans-serif;
+  background:var(--bg);
+  color:#1f2937;
+}
+.container{
+  max-width:1400px;
+  margin:auto;
+  padding:24px;
+}
+h1{margin-bottom:18px}
+
+/* FILTER */
+.filters{
+  display:flex;
+  gap:12px;
+  flex-wrap:wrap;
+  align-items:center;
+  margin-bottom:22px;
+}
+select,button{
+  padding:10px 14px;
+  border-radius:10px;
+  border:1px solid #d1d5db;
+  font-size:14px;
+}
+button{
+  background:var(--blue);
+  color:#fff;
+  border:none;
+  cursor:pointer;
+}
+
+/* CARDS */
+.cards{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(260px,1fr));
+  gap:18px;
+  margin-bottom:26px;
+}
+.card{
+  padding:22px;
+  border-radius:var(--radius);
+  color:#fff;
+  box-shadow:var(--shadow);
+}
+.card h3{
+  margin:0 0 6px;
+  font-size:14px;
+  font-weight:500;
+}
+.card .value{
+  font-size:38px;
+  font-weight:700;
+}
+.card.total{background:linear-gradient(135deg,#2563eb,#1e40af)}
+.card.sudah{background:linear-gradient(135deg,#16a34a,#15803d)}
+.card.belum{background:linear-gradient(135deg,#dc2626,#991b1b)}
+
+/* CHART */
+.chart-box{
+  background:#fff;
+  border-radius:16px;
+  box-shadow:var(--shadow);
+  padding:24px;
+}
+.chart-title{
+  font-weight:600;
+  margin-bottom:10px;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+  <h1>Dashboard Kasus</h1>
+
+  <!-- FILTER -->
+  <div class="filters">
+    <button id="loadData">Muat Data</button>
+
+    <select id="yearFilter">
+      <option value="all">Semua Tahun</option>
+    </select>
+
+    <select id="monthFilter">
+      <option value="all">Semua Bulan</option>
+      <option value="1">Jan</option><option value="2">Feb</option>
+      <option value="3">Mar</option><option value="4">Apr</option>
+      <option value="5">Mei</option><option value="6">Jun</option>
+      <option value="7">Jul</option><option value="8">Agu</option>
+      <option value="9">Sep</option><option value="10">Okt</option>
+      <option value="11">Nov</option><option value="12">Des</option>
+    </select>
+
+    <select id="statusFilter">
+      <option value="all">Semua Status</option>
+      <option value="Sudah Terkirim">Sudah Terkirim</option>
+      <option value="Belum Terkirim">Belum Terkirim</option>
+    </select>
+  </div>
+
+  <!-- CARDS -->
+  <div class="cards">
+    <div class="card total">
+      <h3>Total Invoice (Unik)</h3>
+      <div class="value" id="totalAll">0</div>
+    </div>
+    <div class="card sudah">
+      <h3>Sudah Terkirim</h3>
+      <div class="value" id="totalSudah">0</div>
+    </div>
+    <div class="card belum">
+      <h3>Belum Terkirim</h3>
+      <div class="value" id="totalBelum">0</div>
+    </div>
+  </div>
+
+  <!-- CHART -->
+  <div class="chart-box">
+    <div class="chart-title">Perbandingan Invoice Unik per Bulan</div>
+    <canvas id="barChart" height="120"></canvas>
+  </div>
+</div>
+
+<script>
+const API_URL="https://script.google.com/macros/s/AKfycbxJoDl77re_3Im1a00q2tJ8Ezp2A4q2UaxKiMUkEv9FjkUM-a7ldDQtcQMVJQwAhcgr/exec";
+let rawData=[];
+let chart;
+
+/* ===== Helpers ===== */
+function parseDate(s){const[d,m,y]=s.split("/");return{d:+d,m:+m,y:+y}}
+function uniqueCount(data,status){
+  const set=new Set();
+  data.forEach(r=>{
+    if(status && r.status_terkirim!==status) return;
+    if(r.invoice) set.add(r.invoice);
+  });
+  return set.size;
+}
+function monthlyUnique(data,status){
+  const arr=Array.from({length:12},()=>new Set());
+  data.forEach(r=>{
+    if(status && r.status_terkirim!==status) return;
+    const d=parseDate(r.tanggal);
+    if(r.invoice) arr[d.m-1].add(r.invoice);
+  });
+  return arr.map(s=>s.size);
+}
+
+/* ===== Load Data ===== */
+loadData.onclick=()=>{
+  fetch(API_URL)
+    .then(r=>r.json())
+    .then(d=>{
+      rawData=d;
+      initYear();
+      applyFilter();
+    });
+};
+
+function initYear(){
+  const years=new Set();
+  rawData.forEach(r=>r.tanggal && years.add(parseDate(r.tanggal).y));
+  yearFilter.innerHTML='<option value="all">Semua Tahun</option>';
+  [...years].sort().forEach(y=>{
+    yearFilter.innerHTML+=`<option value="${y}">${y}</option>`;
+  });
+}
+
+/* ===== Filter ===== */
+[yearFilter,monthFilter,statusFilter].forEach(el=>el.onchange=applyFilter);
+
+function applyFilter(){
+  const y=yearFilter.value, m=monthFilter.value, s=statusFilter.value;
+
+  const filtered=rawData.filter(r=>{
+    if(!r.tanggal) return false;
+    const d=parseDate(r.tanggal);
+    if(y!=="all" && d.y!=y) return false;
+    if(m!=="all" && d.m!=m) return false;
+    if(s!=="all" && r.status_terkirim!==s) return false;
+    return true;
+  });
+
+  totalAll.textContent=uniqueCount(filtered);
+  totalSudah.textContent=uniqueCount(filtered,"Sudah Terkirim");
+  totalBelum.textContent=uniqueCount(filtered,"Belum Terkirim");
+
+  renderChart(filtered,s);
+}
+
+/* ===== Chart Rendering (Adaptive) ===== */
+function renderChart(data,status){
+  const labels=["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
+  const ctx=barChart.getContext("2d");
+
+  const blueGradient=(()=>{
+    const g=ctx.createLinearGradient(0,0,0,300);
+    g.addColorStop(0,"#3b82f6");
+    g.addColorStop(1,"#1e40af");
+    return g;
+  })();
+
+  const redGradient=(()=>{
+    const g=ctx.createLinearGradient(0,0,0,300);
+    g.addColorStop(0,"#f87171");
+    g.addColorStop(1,"#b91c1c");
+    return g;
+  })();
+
+  let datasets=[];
+
+  if(status==="Belum Terkirim"){
+    datasets=[{
+      label:"Belum Terkirim",
+      data:monthlyUnique(data,"Belum Terkirim"),
+      backgroundColor:blueGradient
+    }];
+  }
+  else if(status==="Sudah Terkirim"){
+    datasets=[{
+      label:"Sudah Terkirim",
+      data:monthlyUnique(data,"Sudah Terkirim"),
+      backgroundColor:redGradient
+    }];
+  }
+  else{
+    datasets=[
+      {
+        label:"Sudah Terkirim",
+        data:monthlyUnique(data,"Sudah Terkirim"),
+        backgroundColor:redGradient
+      },
+      {
+        label:"Belum Terkirim",
+        data:monthlyUnique(data,"Belum Terkirim"),
+        backgroundColor:blueGradient
+      }
+    ];
+  }
+
+  if(chart) chart.destroy();
+
+  chart=new Chart(ctx,{
+    type:"bar",
+    data:{labels,datasets},
+    options:{
+      responsive:true,
+      interaction:{mode:"index",intersect:false},
+      plugins:{legend:{position:"bottom"}},
+      scales:{y:{beginAtZero:true,ticks:{precision:0}}}
+    }
+  });
+}
+</script>
+</body>
+</html>
